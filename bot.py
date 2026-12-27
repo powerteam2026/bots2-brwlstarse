@@ -20,14 +20,41 @@ YT_CHANNEL_ID = "UCooVYzDxdwTtGYAkcPmOgOw"
 DEFAULT_IMG = "https://cdn.brawlify.com/brawlers/borderless/16000000.png"
 
 FEEDS = [
-    "https://news.google.com/rss/search?q=%22Brawl+Stars%22+%28update+OR+%22Brawl+Talk%22+OR+%22new+brawler%22%29+when:2d+%28site:brawlstars.com+OR+site:supercell.com+OR+site:dexerto.com+OR+site:dotesports.com+OR+site:pocketgamer.com+OR+site:gamerant.com+OR+site:progameguides.com%29&hl=en-US&gl=US&ceid=US:en",
-    "https://news.google.com/rss/search?q=%22Brawl+Stars%22+%22tier+list%22+when:3d+%28site:dexerto.com+OR+site:dotesports.com+OR+site:pocketgamer.com+OR+site:gamerant.com+OR+site:progameguides.com%29&hl=en-US&gl=US&ceid=US:en",
+    "https://news.google.com/rss/search?q=%22Brawl+Stars%22+update+when:2d&hl=en-US&gl=US&ceid=US:en",
+    "https://news.google.com/rss/search?q=%22Brawl+Talk%22+when:3d&hl=en-US&gl=US&ceid=US:en",
+    "https://news.google.com/rss/search?q=%22Brawl+Stars%22+%22tier+list%22+when:3d&hl=en-US&gl=US&ceid=US:en",
 ]
 
 BAD_WORDS = (
     "howl.link", "frickbear", "mod for", "minecraft", "roblox", "fnaf",
-    "five nights", "left 4 dead", "skin mod", "cheat", "hack", "generator"
+    "five nights", "left 4 dead", "skin mod", "cheat", "hack", "generator",
+    "esports awards"
 )
+
+# ბრაულერების სტატიკური სათადარიგო მონაცემები (თუ API დაიბლოკება)
+FALLBACK_BRAWLERS = [
+    {
+        "id": 16000000, "name": "Shelly", "rarity": "Starting", "class": "Damage Dealer",
+        "desc": "Shelly blasts enemies with her shotgun and breaks walls with her Super.",
+        "sp": "Shell Shock — Super slows enemies\nBand-Aid — Heals when low on health",
+        "gd": "Fast Forward — Longer Super dash\nClay Pigeons — Narrower, longer shots",
+        "hc": "Double Barrel — Fires an extra wave"
+    },
+    {
+        "id": 16000001, "name": "Colt", "rarity": "Rare", "class": "Damage Dealer",
+        "desc": "Colt shoots long-range bullets rapidly and destroys cover with his Super.",
+        "sp": "Slick Boots — Increased movement speed\nMagnum Special — Longer range",
+        "gd": "Speedloader — Reloads faster\nSilver Bullet — Destroys walls in a line",
+        "hc": "Six-Shooters — Super shoots more bullets"
+    },
+    {
+        "id": 16000002, "name": "Bull", "rarity": "Rare", "class": "Tank",
+        "desc": "Bull charges into enemies with high close-range damage.",
+        "sp": "Berserker — Faster reload when low HP\nTough Guy — Shield when low HP",
+        "gd": "T-Bone Injector — Instantly heals\nStomper — Super slows enemies",
+        "hc": "Extra Tough — Stronger shield and speed"
+    },
+]
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -50,6 +77,11 @@ def clean_text(text, max_len=200):
 def is_bad(text):
     low = text.lower()
     return any(w in low for w in BAD_WORDS)
+
+
+def is_relevant(text):
+    low = text.lower()
+    return any(w in low for w in ("brawl stars", "brawl talk", "brawler"))
 
 
 def norm_key(title):
@@ -86,9 +118,9 @@ def is_recent(dt):
     return (now - dt) <= timedelta(hours=HOURS_WINDOW)
 
 
-def fetch(url):
+def fetch(url, timeout=20):
     req = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -147,7 +179,7 @@ def check_brawl_talk(seen_set):
             embed = {
                 "title": f"🎬 Brawl Talk: {title}",
                 "url": link,
-                "description": "ახალი Brawl Talk გამოვიდა! უყურე ახლავე YouTube-ზე 🎬",
+                "description": "New Brawl Talk is live on YouTube! 🎬",
                 "color": 0x9B59B6,
                 "image": {"url": img},
                 "footer": {"text": "Official Brawl Stars YouTube"},
@@ -155,6 +187,75 @@ def check_brawl_talk(seen_set):
             items.append({"key": key, "payload": {"username": "Brawl Meta & Talk", "embeds": [embed]}})
     except Exception as e:
         print(f"YT error: {e}")
+    return items
+
+
+def fetch_featured_brawler(seen_set):
+    items = []
+    try:
+        raw = fetch("https://api.brawlify.com/v1/brawlers", timeout=15)
+        data = json.loads(raw.decode("utf-8", "ignore"))
+        brawlers = data.get("list", [])
+        for b in brawlers:
+            bid = str(b.get("id"))
+            key = f"card:{bid}"
+            if key in seen_set:
+                continue
+            seen_set.add(key)
+            name = b.get("name") or "Unknown"
+            rarity = (b.get("rarity") or {}).get("name", "Unknown")
+            bclass = (b.get("class") or {}).get("name", "Unknown")
+            desc = clean_text(b.get("description") or "", 300)
+            img = b.get("imageUrl") or DEFAULT_IMG
+            sps = b.get("starPowers") or []
+            gds = b.get("gadgets") or []
+            hcs = b.get("hypercharges") or []
+            sp_text = "\n".join(f"• **{sp.get('name','')}** — {clean_text(sp.get('description',''), 120)}" for sp in sps[:2]) or "—"
+            gd_text = "\n".join(f"• **{gd.get('name','')}** — {clean_text(gd.get('description',''), 120)}" for gd in gds[:2]) or "—"
+            hc_text = "\n".join(f"• **{hc.get('name','')}** — {clean_text(hc.get('description',''), 120)}" for hc in hcs[:2]) or "—"
+            embed = {
+                "title": f"🏆 Best Pick This Season: {name}",
+                "url": f"https://brawlify.com/brawlers/detail/{bid}",
+                "description": desc or f"Try **{name}** this season!",
+                "color": 0xF1C40F,
+                "fields": [
+                    {"name": "Rarity", "value": rarity, "inline": True},
+                    {"name": "Class", "value": bclass, "inline": True},
+                    {"name": "Star Powers", "value": sp_text[:1024], "inline": False},
+                    {"name": "Gadgets", "value": gd_text[:1024], "inline": False},
+                    {"name": "Hypercharge", "value": hc_text[:1024], "inline": False},
+                ],
+                "image": {"url": img},
+                "footer": {"text": "Brawl Stars Season Guide • Play this brawler!"},
+            }
+            items.append({"key": key, "payload": {"username": "Brawl Meta & Talk", "embeds": [embed]}})
+            break
+    except Exception as e:
+        print(f"Brawlify error: {e}")
+
+    if not items:
+        # თუ API ვერ ჩაიტვირთა, გამოვიყენოთ სათადარიგო ბრაულერი
+        for b in FALLBACK_BRAWLERS:
+            key = f"card:{b['id']}"
+            if key in seen_set:
+                continue
+            seen_set.add(key)
+            embed = {
+                "title": f"🏆 Best Pick This Season: {b['name']}",
+                "description": b["desc"],
+                "color": 0xF1C40F,
+                "fields": [
+                    {"name": "Rarity", "value": b["rarity"], "inline": True},
+                    {"name": "Class", "value": b["class"], "inline": True},
+                    {"name": "Star Powers", "value": b["sp"][:1024], "inline": False},
+                    {"name": "Gadgets", "value": b["gd"][:1024], "inline": False},
+                    {"name": "Hypercharge", "value": b["hc"][:1024], "inline": False},
+                ],
+                "image": {"url": f"https://cdn.brawlify.com/brawlers/borderless/{b['id']}.png"},
+                "footer": {"text": "Brawl Stars Season Guide • Play this brawler!"},
+            }
+            items.append({"key": key, "payload": {"username": "Brawl Meta & Talk", "embeds": [embed]}})
+            break
     return items
 
 
@@ -172,24 +273,17 @@ def fetch_meta_news(seen_set):
                 pub = parse_date(item.findtext("pubDate"))
                 if not title or not link or not is_recent(pub):
                     continue
-                if is_bad(title + " " + desc + " " + link):
+                full = title + " " + desc
+                if not is_relevant(full) or is_bad(full + " " + link):
                     continue
                 tk = norm_key(title)
                 if guid in seen_set or tk in seen_set:
                     continue
                 seen_set.add(guid)
                 seen_set.add(tk)
-
-                img = fetch_og_image(link)
-                if not img:
-                    img = DEFAULT_IMG
-
-                low = (title + " " + desc).lower()
-                if "tier list" in low or "best brawlers" in low or "meta" in low:
-                    prefix, color = "🏆 ", 0xF1C40F
-                else:
-                    prefix, color = "🔥 ", 0xE67E22
-
+                img = fetch_og_image(link) or DEFAULT_IMG
+                low = full.lower()
+                prefix, color = ("🏆 ", 0xF1C40F) if ("tier list" in low or "meta" in low) else ("🔥 ", 0xE67E22)
                 embed = {
                     "title": prefix + title[:240],
                     "url": link,
@@ -199,81 +293,7 @@ def fetch_meta_news(seen_set):
                 }
                 items.append({"key": guid, "payload": {"username": "Brawl Meta & Talk", "embeds": [embed]}})
         except Exception as e:
-            print(f"RSS error [{url}]: {e}")
-    return items
-
-
-def fetch_featured_brawler(seen_set):
-    items = []
-    try:
-        raw = fetch("https://api.brawlify.com/v1/brawlers")
-        data = json.loads(raw.decode("utf-8", "ignore"))
-        brawlers = data.get("list", [])
-        if not brawlers:
-            return items
-
-        # პრიორიტეტული/ძლიერი ბრაულერები (თუ არსებობს სიაში, ჯერ ეგენი მოვიდეს)
-        priority_names = [
-            "Kenji", "Shade", "Draco", "Lily", "Clancy", "Berry", "Angelo",
-            "Melodie", "Kit", "Chuck", "Charlie", "Mico", "Edgar", "Rico",
-            "Mortis", "Frank", "Poco", "Jessie", "Bibi", "Surge"
-        ]
-        by_name = {b.get("name"): b for b in brawlers}
-        ordered = [by_name[n] for n in priority_names if n in by_name]
-        for b in brawlers:
-            if b not in ordered:
-                ordered.append(b)
-
-        for b in ordered:
-            bid = str(b.get("id"))
-            key = f"card:{bid}"
-            if key in seen_set:
-                continue
-            seen_set.add(key)
-
-            name = b.get("name") or "Unknown"
-            rarity = (b.get("rarity") or {}).get("name", "Unknown")
-            bclass = (b.get("class") or {}).get("name", "Unknown")
-            desc = clean_text(b.get("description") or "", 300)
-            img = b.get("imageUrl") or DEFAULT_IMG
-
-            sps = b.get("starPowers") or []
-            gds = b.get("gadgets") or []
-            hcs = b.get("hypercharges") or []
-
-            sp_text = "\n".join(
-                f"• **{sp.get('name','')}** — {clean_text(sp.get('description',''), 120)}"
-                for sp in sps[:2]
-            ) or "—"
-            gd_text = "\n".join(
-                f"• **{gd.get('name','')}** — {clean_text(gd.get('description',''), 120)}"
-                for gd in gds[:2]
-            ) or "—"
-            hc_text = "\n".join(
-                f"• **{hc.get('name','')}** — {clean_text(hc.get('description',''), 120)}"
-                for hc in hcs[:2]
-            ) or "—"
-
-            link = f"https://brawlify.com/brawlers/detail/{bid}"
-            embed = {
-                "title": f"🏆 Best Pick This Season: {name}",
-                "url": link,
-                "description": desc or f"Try **{name}** this season — strong brawler with unique abilities!",
-                "color": 0xF1C40F,
-                "fields": [
-                    {"name": "Rarity", "value": rarity, "inline": True},
-                    {"name": "Class", "value": bclass, "inline": True},
-                    {"name": "Star Powers", "value": sp_text[:1024], "inline": False},
-                    {"name": "Gadgets", "value": gd_text[:1024], "inline": False},
-                    {"name": "Hypercharge", "value": hc_text[:1024], "inline": False},
-                ],
-                "image": {"url": img},
-                "footer": {"text": "Brawl Stars Season Guide • Play this brawler!"},
-            }
-            items.append({"key": key, "payload": {"username": "Brawl Meta & Talk", "embeds": [embed]}})
-            break
-    except Exception as e:
-        print(f"Brawlify error: {e}")
+            print(f"RSS error: {e}")
     return items
 
 
@@ -301,13 +321,9 @@ def main():
         raise RuntimeError("ვებჰუკის ლინკი არასწორია")
 
     seen_set = load_seen()
-
     queue = []
-    # 1. Brawl Talk (ოფიციალური YouTube)
     queue.extend(check_brawl_talk(seen_set))
-    # 2. სეზონის საუკეთესო ბრაულერის ბარათი ფოტოთი და შესაძლებლობებით
     queue.extend(fetch_featured_brawler(seen_set))
-    # 3. სანდო სიახლეები
     queue.extend(fetch_meta_news(seen_set))
 
     sent = 0
